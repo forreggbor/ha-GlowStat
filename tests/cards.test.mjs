@@ -97,6 +97,28 @@ test('without enough change the trend arrow is flat, and it can be switched off'
   assert.equal(off.shadowRoot.querySelector('.trend'), null);
 });
 
+test('a card created or reattached while the history is already cached draws the graph at once', async () => {
+  const win = boot();
+  const now = Date.now();
+  const history = () => [[
+    { state: '20.0', last_changed: new Date(now - 120 * 60000).toISOString() },
+    { state: '21.0', last_changed: new Date(now - 30 * 60000).toISOString() },
+  ]];
+  const { hass } = mkHass({ 'sensor.t': tempState(21) }, { history });
+  const cfg = { entity: 'sensor.t' };
+  const first = mount(win, 'glowstat-thermometer-card', cfg, hass);
+  await tick();
+  assert.ok(first.shadowRoot.querySelector('.spark svg'));
+
+  const second = mount(win, 'glowstat-thermometer-card', cfg, hass);
+  assert.ok(second.shadowRoot.querySelector('.spark svg'), 'new instance');
+
+  first.remove();
+  first.hass = { ...hass, states: { 'sensor.t': tempState(21.5) } };
+  win.document.body.appendChild(first);
+  assert.ok(first.shadowRoot.querySelector('.spark svg'), 'reattached instance');
+});
+
 test('long histories come from the statistics, short ones from the history', async () => {
   const win = boot();
   const now = Date.now();

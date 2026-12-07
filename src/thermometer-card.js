@@ -169,12 +169,15 @@ class GlowStatThermometerCard extends HTMLElement {
       trendKey = c.entity + '@trend';
       specs.push({ key: trendKey, hours: 3, stats: false });
     }
-    if (this._histKey !== histKey || this._trendKey !== trendKey) {
+    const resubscribed = this._histKey !== histKey || this._trendKey !== trendKey;
+    if (resubscribed) {
       this._unsubscribeHistory();
       this._histKey = histKey;
       this._trendKey = trendKey;
     }
     specs.forEach((spec) => this._loadHistory(spec));
+    // A fresh shared cache triggers no request, so a new or reattached card has to draw it itself.
+    if (resubscribed) this._paint();
   }
 
   /** Load one history cache if it is missing or stale (statistics for long periods, raw history otherwise). */

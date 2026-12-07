@@ -1,6 +1,6 @@
 {
   "name": "ha-glowstat",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Glowing, compact Home Assistant dashboard cards for thermometers and climate control.",
   "license": "MIT",
   "author": "forreggbor",

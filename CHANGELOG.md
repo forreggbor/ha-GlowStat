@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-07
+
+| Category | Description |
+|----------|-------------|
+| Fixed    | The history graph of the thermometer card no longer goes missing until the page is reloaded |
+
+### Fixed
+
+- **Missing history graph.** After switching between dashboard views or returning to the mobile app, the thermometer card could stay without its graph until the temperature changed or the page was reloaded. It now draws the graph at once (closes #6).
+
 ## [0.6.1] - 2026-11-24
 
 | Category | Description |
