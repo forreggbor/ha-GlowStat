@@ -24,9 +24,11 @@ needed.
 
 The history graphs, timelines, time to target and boiler history read Home Assistant's recorder, which is on by
 default. Entities excluded from the recorder show no history, and history older than the recorder keeps (10 days by
-default) is not there. The thermometer graph over 48 hours uses long-term statistics instead, which need a sensor
-that has a `state_class`. The boiler history also needs a boiler switch set up in SmartHeatZones and `show_timeline`
-left on.
+default) is not there. The thermometer graph over 48 hours uses long-term statistics instead, which need a sensor that
+has a `state_class`. The boiler timeline, which opens the boiler history, needs the boiler switch to be recorded.
+SmartHeatZones 1.16.0 or newer keeps its own heating history log, which frees the boiler history from the recorder's
+retention, see below. The boiler history also needs a boiler switch set up in SmartHeatZones and `show_timeline` left
+on.
 
 ## Cards
 
@@ -115,9 +117,10 @@ overview entity `sensor.smartheatzones_overview`, so no zone has to be set up on
 - **Timelines:** when each zone and the boiler were heating over the last hours (from the recorded history).
 - **Boiler history:** tap the boiler timeline to see one week at a time: a runtime column per day; cards with the runtime,
   average run, starts and longest run for the week and for the selected day; the daily average; the boiler periods of
-  the selected day and what each zone did. It reaches back as far
-  as the recorder keeps history (10 days by default); older days read "no data". Raising `recorder: purge_keep_days`
-  in `configuration.yaml` is optional.
+  the selected day and what each zone did. When SmartHeatZones (1.16.0 or newer) keeps its heating history log, the sheet reads it, as
+  far back as the retention set there; the recorder only fills the times the log does not cover (such as the days
+  before the log was installed). Without the log it reaches back as far as the recorder keeps history (10 days by
+  default, `recorder: purge_keep_days` in `configuration.yaml` is optional). Older days read "no data".
 - **Time to target:** `~25 min to target` for a heating zone, shown only when the temperature rises clearly; it is an
   estimate from the last hour of the zone sensor.
 - **Sensor network:** badges under the boiler: how many sensors are alive ("Sensors: 5 / 6 alive", amber when some

@@ -177,3 +177,124 @@ test('the whole week has its own four cards under the day columns', async () => 
   assert.match(text(ctx.el, '.bh-weekfacts'), /2 h 30 min ?runtime/);
   assert.match(text(ctx.el, '.bh-sum'), /Daily average: 21 min/);
 });
+
+/** Epoch ms of `day` days and `hour` hours after the local midnight in `startMs`. */
+const ms = (startMs, day, hour) => Date.parse(at(startMs, day, hour));
+
+/** An answer of `smartheatzones/history`: `build` gets `t(day, hour)` of the asked week. */
+const logOf = (build) => (msg) => {
+  const s = Date.parse(msg.start);
+  const t = (day, hour) => ms(s, day, hour);
+  const { boiler, zones = [] } = build(t);
+  return { schema: 1, retention_days: 90, boiler, zones };
+};
+const track = (coverage, periods, samples = []) => ({ coverage, periods, samples });
+const living = (t) => ({ entity_id: 'climate.living', name: 'Living', ...t });
+/** A recorder with nothing useful: one unavailable row, enough for the card to draw its boiler strip. */
+const noRows = (path) => [[{ state: 'unavailable', last_changed: new Date(startOf(path)).toISOString() }]];
+
+/** Open the sheet of a card whose overview announces the history log, on Tuesday of last week. */
+async function openLogged(history, log, prepare) {
+  const win = boot();
+  const ov = overview();
+  ov.attributes.history_schema = 1;
+  const m = mkHass({ [OV]: ov }, { history, stats: log });
+  const el = mount(win, 'glowstat-heating-card', { entity: OV, layout: 'list', show_eta: false }, m.hass);
+  const logged = [];
+  win.console.error = (...a) => logged.push(a.join(' '));
+  if (prepare) prepare(win);
+  await tick();
+  click(win, el, '.boiler [data-boiler]');
+  await tick();
+  click(win, el, '.bh-prev');
+  await tick();
+  click(win, el, '.bh-col[data-bhday="1"]');
+  return { win, el, logged, ...m };
+}
+const cards = (el) => text(el, '.bh-facts');
+
+test('the history log fills the sheet where the recorder has nothing', async () => {
+  const ctx = await openLogged(noRows, logOf((t) => {
+    const cov = [[t(0, 0), t(7, 0)]];
+    return {
+      boiler: track(cov, [[t(1, 6), t(1, 8)]]),
+      zones: [living(track(cov, [[t(1, 6), t(1, 7)]], [[t(0, 0), 20, 21], [t(1, 6), 20.5, 21], [t(1, 7), 21.2, 21]]))],
+    };
+  }));
+  const asked = ctx.ws.filter((m) => m.type === 'smartheatzones/history');
+  assert.equal(asked.length, 2);
+  assert.ok(Date.parse(asked[1].end) - Date.parse(asked[1].start) <= 8 * 86400000);
+  assert.match(cards(ctx.el), /2 h 0 min ?runtime ?2 h 0 min ?average run ?1 ?starts/);
+  assert.match(text(ctx.el, '.bh-zone .bh-row'), /1 h 0 min/);
+  assert.match(text(all(ctx.el, '.bh-zone .bh-row')[1]), /21\.2°/);
+  assert.equal(all(ctx.el, '.bh-col.nodata').length, 0);
+  assert.equal(q(ctx.el, '.bh-error'), null);
+});
+
+test('the recorder counts only outside the coverage of the log', async () => {
+  const recorder = (path) => {
+    const s = startOf(path);
+    const rows = [[0, 0, false], [1, 6, true], [1, 8, false], [1, 15, true], [1, 16, false]];
+    if (path.includes('switch.boiler')) return [rows.map(([d, h, on]) => ({ state: on ? 'on' : 'off', last_changed: at(s, d, h) }))];
+    return [[]];
+  };
+  const ctx = await openLogged(recorder, logOf((t) => ({ boiler: track([[t(1, 12), t(7, 0)]], [[t(1, 13), t(1, 13.5)]]) })));
+  assert.match(cards(ctx.el), /2 h 30 min ?runtime ?1 h 15 min ?average run ?2 ?starts ?2 h 0 min ?longest/);
+});
+
+test('a run continued across a restart is one start', async () => {
+  const ctx = await openLogged(noRows, logOf((t) => ({
+    boiler: track([[t(0, 0), t(1, 7)], [t(1, 7.5), t(7, 0)]], [[t(1, 6), t(1, 7)], [t(1, 7.5), t(1, 8), true]]),
+  })));
+  assert.match(cards(ctx.el), /1 h 30 min ?runtime ?1 h 30 min ?average run ?1 ?starts ?1 h 30 min ?longest/);
+});
+
+test('a lost sensor breaks the temperature line', async () => {
+  const ctx = await openLogged(noRows, logOf((t) => {
+    const cov = [[t(0, 0), t(7, 0)]];
+    return { boiler: track(cov, []), zones: [living(track(cov, [], [[t(1, 2), 20, 21], [t(1, 6), null, 21], [t(1, 9), 22, 21]]))] };
+  }));
+  assert.equal(q(ctx.el, '.bh-zone svg path').getAttribute('d').match(/M/g).length, 2);
+});
+
+test('a failing history log is shown and logged, and the recorder still fills the sheet', async () => {
+  const ctx = await openLogged(week(), () => { throw new Error('unknown_error'); });
+  assert.match(text(ctx.el, '.bh-error'), /could not be loaded/i);
+  assert.ok(ctx.logged.some((l) => l.includes('history request failed') && l.includes('smartheatzones/history')));
+  assert.match(cards(ctx.el), /2 h 0 min ?runtime/);
+});
+
+test('the offered weeks follow the retention of the log', async () => {
+  const ctx = await openLogged(noRows, (msg) => ({ ...logOf((t) => ({ boiler: track([[t(0, 0), t(7, 0)]], []) }))(msg), retention_days: 200 }));
+  assert.equal(all(ctx.el, '.bh-pick option').length, 30);
+});
+
+test('without the history log the sheet asks only the recorder', async () => {
+  const ctx = await openSheet(week());
+  assert.equal(ctx.ws.filter((m) => m.type === 'smartheatzones/history').length, 0);
+});
+
+test('a missing reading in the recorder alone does not break the temperature line', async () => {
+  const ctx = await openSheet((path) => {
+    const s = startOf(path);
+    if (path.includes('switch.boiler')) return week()(path);
+    return [[[0, 0, 20], [1, 6, null], [1, 9, 22]].map(([d, h, cur]) => ({ state: 'heat', last_changed: at(s, d, h), attributes: { hvac_action: 'idle', current_temperature: cur, temperature: 21 } }))];
+  });
+  click(ctx.win, ctx.el, '.bh-prev');
+  await tick();
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="1"]');
+  assert.equal(q(ctx.el, '.bh-zone svg path').getAttribute('d').match(/M/g).length, 1);
+});
+
+test('log times that begin before the asked week are clipped to it', async () => {
+  const ctx = await openLogged(noRows, logOf((t) => {
+    const cov = [[t(-20, 0), t(7, 0)]];
+    return {
+      boiler: track(cov, [[t(-1, 23), t(0, 1)]]),
+      zones: [living(track(cov, [], [[t(-20, 0), 20, 21]]))],
+    };
+  }));
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="0"]');
+  assert.match(cards(ctx.el), /1 h 0 min ?runtime ?1 h 0 min ?average run ?0 ?starts/);
+  assert.match(q(ctx.el, '.bh-zone svg path').getAttribute('d'), /^M0\.00 /);
+});

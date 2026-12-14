@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-14
+
+| Category | Description |
+|----------|-------------|
+| Added    | The boiler history reaches back as far as the SmartHeatZones heating history does |
+
+### Added
+
+- **Longer boiler history.** With SmartHeatZones 1.16.0 or newer the boiler history reads the heating history kept by the integration, so it is no longer limited to what Home Assistant's recorder keeps (10 days by default). Days from before the update still come from the recorder. Without that history the card works as before (closes #11).
+
 ## [0.8.0] - 2026-12-14
 
 | Category | Description |

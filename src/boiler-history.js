@@ -1,11 +1,16 @@
 /**
  * Boiler history sheet of glowstat-heating-card: one week at a time with a runtime column per day,
  * and for the selected day the boiler periods and what every zone did.
+ * The data comes from the history log of SmartHeatZones where the overview announces one, and from
+ * the recorder outside the times that log covers.
  * The heating card mixes these methods in, so this file must be bundled before it.
  */
 
-/** Weeks offered by the switcher (a bit more than 90 days of recorder history). */
+/** Weeks offered at least by the switcher (a bit more than 90 days of history). */
 const GS_BH_WEEKS = 14;
+
+/** Version of the SmartHeatZones history contract (`history_schema`) this sheet reads. */
+const GS_BH_LOG_SCHEMA = 1;
 
 Object.assign(GS_I18N.en, {
   bh_title: 'Boiler history', bh_this: 'This week', bh_last: 'Last week', bh_ago: '{n} weeks ago', bh_week: 'Week {n}',
@@ -98,6 +103,36 @@ function gsBhPeriods(rows, from, to) {
   return out;
 }
 
+/**
+ * Recorder rows with one track of the history log laid over them: inside the coverage of the log
+ * only the log counts, outside it only the recorder.
+ * @param {Array<object>} rows Recorder rows as `gsHeatRows` shapes them.
+ * @param {{coverage: number[][], periods: Array<Array<number|boolean>>, samples?: Array<Array<number|null>>}|undefined} track
+ * @param {number} asked When the log was requested (ms); after that time nothing is called unknown.
+ */
+function gsBhMerge(rows, track, asked) {
+  if (!track || !track.coverage.length) return rows;
+  const samples = track.samples || [];
+  const old = rows.map((r) => ({ t: Date.parse(r.last_changed), r })).filter((p) => Number.isFinite(p.t)).sort((a, b) => a.t - b.t);
+  const times = [...new Set([old.map((p) => p.t), track.coverage.flat(), track.periods.flatMap((p) => [p[0], p[1]]),
+    samples.map((q) => q[0])].flat())].sort((a, b) => a - b);
+  const inside = (list, t) => list.some((i) => t >= i[0] && t < i[1]);
+  let o = -1;
+  let q = -1;
+  return times.map((t) => {
+    while (o + 1 < old.length && old[o + 1].t <= t) o++;
+    while (q + 1 < samples.length && samples[q + 1][0] <= t) q++;
+    const at = new Date(t).toISOString();
+    if (inside(track.coverage, t)) {
+      // `lost` marks a time the log knows had no reading, where the temperature line has to break.
+      return { state: inside(track.periods, t) ? 'on' : 'off', last_changed: at, cur: q < 0 ? null : samples[q][1], tgt: q < 0 ? null : samples[q][2], lost: q >= 0 && samples[q][1] === null };
+    }
+    if (o >= 0) return { ...old[o].r, last_changed: at };
+    // The log was read moments ago: the end of its coverage there is not a gap, the last state runs on.
+    return t < asked - 120000 ? { state: 'unknown', last_changed: at, cur: null, tgt: null, lost: true } : null;
+  }).filter(Boolean);
+}
+
 /** True when the recorder knows the state for at least a part of [from, to]. */
 function gsBhKnown(rows, from, to) {
   return gsBhPeriods((rows || []).map((r) => ({
@@ -107,14 +142,23 @@ function gsBhKnown(rows, from, to) {
 
 const gsBhSeconds = (periods) => periods.reduce((sum, p) => sum + (p.end - p.start), 0) / 1000;
 
-/** The four cards of a time span starting at `from`: runtime, average run, starts and longest run. */
-function gsBhCards(L, cls, periods, from) {
+/**
+ * The four cards of a time span starting at `from`: runtime, average run, starts and longest run.
+ * `continued` holds the starts of periods that only carry on a run after a short gap.
+ */
+function gsBhCards(L, cls, periods, from, continued) {
   const seconds = gsBhSeconds(periods);
-  // A period that runs over from before the span did not start in it.
-  const starts = periods.filter((p) => p.start > from).length;
-  const longest = periods.reduce((m, p) => Math.max(m, p.end - p.start), 0) / 1000;
+  const runs = [];
+  periods.forEach((p) => {
+    const carried = continued.has(p.start);
+    if (carried && runs.length) runs[runs.length - 1].ms += p.end - p.start;
+    // A run that goes on from before the span, or from before a gap, did not start in it.
+    else runs.push({ ms: p.end - p.start, started: !carried && p.start > from });
+  });
+  const starts = runs.filter((r) => r.started).length;
+  const longest = runs.reduce((m, r) => Math.max(m, r.ms), 0) / 1000;
   const card = (value, key) => `<div><b>${gsEsc(value)}</b> <span>${gsEsc(gsT(L, key))}</span></div>`;
-  return `<div class="bh-cards ${cls}">${card(gsHeatDuration(seconds), 'bh_runtime')}${card(gsHeatDuration(periods.length ? seconds / periods.length : 0), 'bh_avg_run')}${card(String(starts), 'h_starts')}${card(gsHeatDuration(longest), 'bh_longest')}</div>`;
+  return `<div class="bh-cards ${cls}">${card(gsHeatDuration(seconds), 'bh_runtime')}${card(gsHeatDuration(runs.length ? seconds / runs.length : 0), 'bh_avg_run')}${card(String(starts), 'h_starts')}${card(gsHeatDuration(longest), 'bh_longest')}</div>`;
 }
 
 /** Band of a day with one tappable segment per period. */
@@ -127,20 +171,30 @@ function gsBhBand(L, periods, from, to) {
   }).join('')}</div>`;
 }
 
-/** Temperature line of a zone across the day, with the last value; '' without a reading. */
+/** Temperature line of a zone across the day, broken where the log has no reading; '' without any. */
 function gsBhTempLine(L, rows, from, to, now) {
   const end = Math.min(to, now);
-  const pts = (rows || []).map((r) => ({ t: Date.parse(r.last_changed), v: r.cur === null || r.cur === undefined ? NaN : Number(r.cur) }))
-    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v) && p.t < end);
+  const pts = (rows || []).map((r) => ({ t: Date.parse(r.last_changed), v: r.cur === null || r.cur === undefined ? NaN : Number(r.cur), lost: r.lost }))
+    .filter((p) => Number.isFinite(p.t) && (Number.isFinite(p.v) || p.lost) && p.t < end);
   const before = pts.filter((p) => p.t <= from).pop();
   const day = (before ? [{ t: from, v: before.v }] : []).concat(pts.filter((p) => p.t > from));
-  if (!day.length) return '';
+  const values = day.map((p) => p.v).filter(Number.isFinite);
+  if (!values.length) return '';
   // Nothing new recorded means the value did not change, so the line runs on to the end of the day.
   day.push({ t: end, v: day[day.length - 1].v });
-  const lo = Math.min(...day.map((p) => p.v)) - 0.2;
-  const hi = Math.max(...day.map((p) => p.v)) + 0.2;
-  const d = day.map((p, i) => `${i ? 'L' : 'M'}${(((p.t - from) / (to - from)) * 100).toFixed(2)} ${(30 - ((p.v - lo) / (hi - lo)) * 28).toFixed(1)}`).join('');
-  return `<div class="bh-row"><span>${gsEsc(gsT(L, 'bh_temp'))}</span><svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"></path></svg><span>${gsEsc(gsNum(L, day[day.length - 1].v, 1))}°</span></div>`;
+  const lo = Math.min(...values) - 0.2;
+  const hi = Math.max(...values) + 0.2;
+  const point = (t, v) => `${(((t - from) / (to - from)) * 100).toFixed(2)} ${(30 - ((v - lo) / (hi - lo)) * 28).toFixed(1)}`;
+  let d = '';
+  let last = NaN;
+  day.forEach((p) => {
+    if (Number.isFinite(p.v)) d += `${Number.isFinite(last) ? 'L' : 'M'}${point(p.t, p.v)}`;
+    // The sensor was lost here: the previous value holds until now, then the line stops.
+    else if (Number.isFinite(last)) d += `L${point(p.t, last)}`;
+    last = p.v;
+  });
+  const shown = Number.isFinite(last) ? `${gsNum(L, last, 1)}°` : '–';
+  return `<div class="bh-row"><span>${gsEsc(gsT(L, 'bh_temp'))}</span><svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"></path></svg><span>${gsEsc(shown)}</span></div>`;
 }
 
 /** Sheet methods of the heating card. State lives in `this._bh` = {back, sel, tip} while it is open. */
@@ -157,18 +211,23 @@ const GS_BH_METHODS = {
 
   /** Switch to the week `back` weeks ago and select its last day that has started. */
   _goWeek(back) {
-    const next = Math.min(GS_BH_WEEKS - 1, Math.max(0, back));
+    const next = Math.min(this._bhWeeks() - 1, Math.max(0, back));
     this._bh = { back: next, sel: next ? 6 : (new Date().getDay() + 6) % 7, tip: '' };
     this._loadWeek();
     this._paint();
   },
 
-  /** The boiler and every zone of the overview, or null when there is no boiler entity. */
+  /** Number of weeks the switcher offers: as many as the retention of the log covers, once known. */
+  _bhWeeks() {
+    return Math.max(GS_BH_WEEKS, Math.ceil((this._retention || 0) / 7) + 1);
+  },
+
+  /** The boiler, every zone and the log flag of the overview, or null when there is no boiler entity. */
   _bhEntities() {
     const st = this._hass && this._hass.states[this._config.entity];
     const a = st && st.attributes;
     if (!a || !a.boiler || !a.boiler.entity || !Array.isArray(a.zones)) return null;
-    return { boiler: a.boiler.entity, zones: a.zones };
+    return { boiler: a.boiler.entity, zones: a.zones, log: a.history_schema === GS_BH_LOG_SCHEMA };
   },
 
   /**
@@ -183,25 +242,40 @@ const GS_BH_METHODS = {
     const monday = gsBhMonday(now, this._bh.back);
     const nextMonday = gsBhAddDays(monday, 7).getTime();
     this._weeks = this._weeks || {};
-    [{ entity: ents.boiler, kind: 'boiler' }, ...ents.zones.map((z) => ({ entity: z.entity_id, kind: 'zone' }))].forEach((w) => {
-      const key = `${monday.getTime()}|${w.entity}`;
+    const end = Math.min(nextMonday, now);
+    const load = (id, what, request, take) => {
+      const key = `${monday.getTime()}|${id}`;
       const old = this._weeks[key];
       if (old && (old.busy || old.complete || now - old.t < (old.err ? GS_HEAT_RETRY_MS : GS_HEAT_REFRESH_MS))) return;
       const mine = { ...(old || {}), busy: true, t: now, err: false };
       this._weeks[key] = mine;
-      const end = Math.min(nextMonday, now);
-      Promise.resolve().then(() => hass.callApi('GET', gsHeatHistoryUrl(w.entity, monday.getTime(), end, w.kind))).then((r) => {
-        mine.data = gsHeatRows(w.kind, (r && r[0]) || []);
+      Promise.resolve().then(request).then((r) => {
+        take(mine, r);
         mine.complete = end >= nextMonday;
       }).catch((e) => {
         mine.err = true;
-        console.error('GlowStat: heating history request failed for ' + w.entity, e);
+        console.error('GlowStat: heating history request failed for ' + what, e);
       }).finally(() => {
         mine.busy = false;
         mine.t = Date.now();
         if (this._bh) this._paint();
       });
+    };
+    [{ entity: ents.boiler, kind: 'boiler' }, ...ents.zones.map((z) => ({ entity: z.entity_id, kind: 'zone' }))].forEach((w) => {
+      load(w.entity, w.entity,
+        () => hass.callApi('GET', gsHeatHistoryUrl(w.entity, monday.getTime(), end, w.kind)),
+        (mine, r) => { mine.data = gsHeatRows(w.kind, (r && r[0]) || []); });
     });
+    if (!ents.log) return;
+    const type = 'smartheatzones/history';
+    load('log', type,
+      () => hass.callWS({ type, start: monday.toISOString(), end: new Date(end).toISOString() }),
+      (mine, r) => {
+        if (!r || !r.boiler || !Array.isArray(r.zones)) throw new Error('unexpected answer: ' + JSON.stringify(r));
+        mine.data = r;
+        mine.asked = now;
+        this._retention = r.retention_days;
+      });
   },
 
   /** The whole sheet, or '' while it is closed. */
@@ -213,13 +287,22 @@ const GS_BH_METHODS = {
     const monday = gsBhMonday(now, back);
     const entry = (entity) => this._weeks[`${monday.getTime()}|${entity}`] || {};
     const boiler = entry(ents.boiler);
+    const log = ents.log ? entry('log') : {};
+    // Rows of one entity: the recorder's, overlaid with its track of the log when there is one.
+    const rowsOf = (entity, track) => {
+      const rows = entry(entity).data;
+      return track ? gsBhMerge(rows || [], track, log.asked) : rows;
+    };
+    const zoneTrack = (entity) => log.data && log.data.zones.find((z) => z.entity_id === entity);
+    const continued = new Set(((log.data && log.data.boiler.periods) || []).filter((p) => p[2]).map((p) => p[0]));
     const t = (key, value) => gsT(L, key).replace(/\{[nd]\}/, () => String(value));
     const title = (i) => t('bh_week', gsBhWeekNumber(gsBhMonday(now, i)));
     const age = back === 0 ? gsT(L, 'bh_this') : back === 1 ? gsT(L, 'bh_last') : t('bh_ago', back);
-    const options = Array.from({ length: GS_BH_WEEKS }, (_, i) => (
+    const weeks = this._bhWeeks();
+    const options = Array.from({ length: weeks }, (_, i) => (
       `<option value="${i}"${i === back ? ' selected' : ''}>${gsEsc(`${title(i)} · ${gsBhRange(L, gsBhMonday(now, i))}`)}</option>`)).join('');
     const switcher = `<div class="bh-switch">
-      <button class="bh-nav bh-prev" data-week="${back + 1}" aria-label="${gsEsc(gsT(L, 'bh_prev'))}"${back >= GS_BH_WEEKS - 1 ? ' disabled' : ''}>‹</button>
+      <button class="bh-nav bh-prev" data-week="${back + 1}" aria-label="${gsEsc(gsT(L, 'bh_prev'))}"${back >= weeks - 1 ? ' disabled' : ''}>‹</button>
       <div class="bh-week"><b>${gsEsc(`${title(back)} · ${age}`)} ▾</b><span>${gsEsc(gsBhRange(L, monday))}</span>
         <select class="bh-pick" aria-label="${gsEsc(gsT(L, 'bh_pick'))}">${options}</select></div>
       <button class="bh-nav bh-next"${back ? ` data-week="${back - 1}"` : ' disabled'} aria-label="${gsEsc(gsT(L, 'bh_next'))}">›</button></div>
@@ -227,17 +310,20 @@ const GS_BH_METHODS = {
     const shell = (inner) => `<div class="sbg" data-close="1"><div class="sheet" role="dialog" aria-modal="true" aria-label="${gsEsc(gsT(L, 'bh_title'))}">
       <div class="sh"><h2>${gsEsc(gsT(L, 'bh_title'))}</h2><button class="x" data-close="1" aria-label="${gsEsc(gsT(L, 'h_close'))}">×</button></div>
       ${switcher}${inner}</div></div>`;
-    const failed = boiler.err || ents.zones.some((z) => entry(z.entity_id).err);
+    const failed = boiler.err || log.err || ents.zones.some((z) => entry(z.entity_id).err);
     const error = failed ? `<div class="bh-error">⚠ ${gsEsc(gsT(L, 'bh_error'))}</div>` : '';
-    if (!boiler.data) return shell(error || `<div class="hint">${gsEsc(gsT(L, 'loading'))}</div>`);
+    // Waits for the log too, so the recorder alone does not flash "no data" where the log has some.
+    const pending = ents.log && !log.data && !log.err;
+    const boilerRows = pending ? undefined : rowsOf(ents.boiler, log.data && log.data.boiler);
+    if (!boilerRows || (!boilerRows.length && !boiler.data)) return shell(error || `<div class="hint">${gsEsc(gsT(L, 'loading'))}</div>`);
 
     const days = Array.from({ length: 7 }, (_, i) => {
       const date = gsBhAddDays(monday, i);
       const from = date.getTime();
       const to = gsBhAddDays(monday, i + 1).getTime();
       const end = Math.min(to, now);
-      const known = from < now && gsBhKnown(boiler.data, from, end);
-      const periods = known ? gsBhPeriods(boiler.data, from, end) : [];
+      const known = from < now && gsBhKnown(boilerRows, from, end);
+      const periods = known ? gsBhPeriods(boilerRows, from, end) : [];
       return { date, from, to, end, known, periods, seconds: gsBhSeconds(periods), future: from >= now, today: from < now && to > now };
     });
     const max = Math.max(3600, ...days.map((d) => d.seconds));
@@ -254,7 +340,7 @@ const GS_BH_METHODS = {
     // Taken over the whole week, so a run across midnight counts once.
     const weekFrom = monday.getTime();
     const weekCards = known.length
-      ? gsBhCards(L, 'bh-weekfacts', gsBhPeriods(boiler.data, weekFrom, Math.min(gsBhAddDays(monday, 7).getTime(), now)), weekFrom) : '';
+      ? gsBhCards(L, 'bh-weekfacts', gsBhPeriods(boilerRows, weekFrom, Math.min(gsBhAddDays(monday, 7).getTime(), now)), weekFrom, continued) : '';
 
     const day = days[sel];
     const heading = `<div class="bh-day">${gsEsc(day.date.toLocaleDateString(L.language, { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' }))}</div>`;
@@ -264,14 +350,14 @@ const GS_BH_METHODS = {
     const row = (name, periods) => `<div class="bh-row"><span>${gsEsc(name)}</span>${gsBhBand(L, periods, day.from, day.to)}<span>${gsEsc(gsHeatDuration(gsBhSeconds(periods)))}</span></div>`;
     const axis = `<div class="bh-row"><span></span><div class="bh-axis">${[0, 6, 12, 18, 24].map((h) => `<span>${h}</span>`).join('')}</div><span></span></div>`;
     const zones = ents.zones.map((z) => {
-      const data = entry(z.entity_id).data;
+      const data = rowsOf(z.entity_id, zoneTrack(z.entity_id));
       const body = data && gsBhKnown(data, day.from, day.end)
         ? row(z.name, gsBhPeriods(data, day.from, day.end)) + gsBhTempLine(L, data, day.from, day.to, now)
         : `<div class="bh-row"><span>${gsEsc(z.name)}</span><span>${gsEsc(gsT(L, data ? 'bh_nodata' : 'loading'))}</span><span></span></div>`;
       return `<div class="bh-zone">${body}</div>`;
     }).join('');
     return shell(`${head}
-      ${gsBhCards(L, 'bh-facts', day.periods, day.from)}
+      ${gsBhCards(L, 'bh-facts', day.periods, day.from, continued)}
       <div class="bh-boiler">${row(gsT(L, 'bh_boiler'), day.periods)}${axis}</div>
       <div class="bh-tip">${gsEsc(tip || gsT(L, 'bh_tap'))}</div>
       <div class="bh-zones"><h3>${gsEsc(gsT(L, 'bh_zones'))}</h3>${zones}</div>`);
