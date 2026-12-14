@@ -1,6 +1,6 @@
-/* GlowStat v0.7.1 - MIT - https://github.com/forreggbor/ha-GlowStat */
+/* GlowStat v0.8.0 - MIT - https://github.com/forreggbor/ha-GlowStat */
 (() => {
-const GS_VERSION = '0.7.1';
+const GS_VERSION = '0.8.0';
 /**
  * Shared helpers for all GlowStat cards: temperature color scale,
  * translations, escaping and small DOM utilities.
@@ -1294,14 +1294,14 @@ const GS_BH_WEEKS = 14;
 Object.assign(GS_I18N.en, {
   bh_title: 'Boiler history', bh_this: 'This week', bh_last: 'Last week', bh_ago: '{n} weeks ago', bh_week: 'Week {n}',
   bh_prev: 'Previous week', bh_next: 'Next week', bh_back: 'Back to the current week', bh_pick: 'Choose a week',
-  bh_total: 'Total: {d}', bh_average: 'Daily average: {d}', bh_runtime: 'runtime', bh_longest: 'longest', bh_avg_run: 'average run',
+  bh_average: 'Daily average: {d}', bh_runtime: 'runtime', bh_longest: 'longest', bh_avg_run: 'average run',
   bh_boiler: 'Boiler', bh_zones: 'Who asked for heat?', bh_temp: 'temp.', bh_tap: 'Tap a period', bh_nodata: 'no data',
   bh_error: 'The history could not be loaded',
 });
 Object.assign(GS_I18N.hu, {
   bh_title: 'Kazán előzmények', bh_this: 'Ez a hét', bh_last: 'Múlt hét', bh_ago: '{n} héttel ezelőtt', bh_week: '{n}. hét',
   bh_prev: 'Előző hét', bh_next: 'Következő hét', bh_back: 'Vissza az aktuális hétre', bh_pick: 'Hét kiválasztása',
-  bh_total: 'Összesen: {d}', bh_average: 'Napi átlag: {d}', bh_runtime: 'üzemidő', bh_longest: 'leghosszabb', bh_avg_run: 'átlag üzemidő',
+  bh_average: 'Napi átlag: {d}', bh_runtime: 'üzemidő', bh_longest: 'leghosszabb', bh_avg_run: 'átlag üzemidő',
   bh_boiler: 'Kazán', bh_zones: 'Ki kért hőt?', bh_temp: 'hőm.', bh_tap: 'Koppints egy sávra', bh_nodata: 'nincs adat',
   bh_error: 'Az előzmény nem tölthető be',
 });
@@ -1322,12 +1322,12 @@ const GS_BH_CSS = `
   .bh-col.on { background: var(--secondary-background-color); color: var(--primary-text-color); font-weight: 700; }
   .bh-col.on .bar-v { background: rgb(var(--h-heat)); }
   .bh-col:disabled { opacity: 0.45; cursor: default; }
-  .bh-sum { text-align: right; font-size: 12.5px; color: var(--secondary-text-color); margin-top: -8px; }
+  .bh-sum { text-align: right; font-size: 12.5px; color: var(--secondary-text-color); margin-top: -4px; }
   .bh-day { border-top: 1px solid var(--divider-color); padding-top: 12px; font-weight: 700; }
-  .bh-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-  .bh-facts div { background: var(--secondary-background-color); border-radius: 12px; padding: 8px 10px; }
-  .bh-facts b { display: block; font-size: 16px; }
-  .bh-facts span, .bh-axis, .bh-tip { font-size: 11.5px; color: var(--secondary-text-color); }
+  .bh-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  .bh-cards div { background: var(--secondary-background-color); border-radius: 12px; padding: 8px 10px; }
+  .bh-cards b { display: block; font-size: 16px; }
+  .bh-cards span, .bh-axis, .bh-tip { font-size: 11.5px; color: var(--secondary-text-color); }
   .bh-row { display: grid; grid-template-columns: 76px 1fr 72px; gap: 8px; align-items: center; font-size: 12px; }
   .bh-row > :first-child { color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bh-row > :last-child { text-align: right; }
@@ -1390,6 +1390,16 @@ function gsBhKnown(rows, from, to) {
 }
 
 const gsBhSeconds = (periods) => periods.reduce((sum, p) => sum + (p.end - p.start), 0) / 1000;
+
+/** The four cards of a time span starting at `from`: runtime, average run, starts and longest run. */
+function gsBhCards(L, cls, periods, from) {
+  const seconds = gsBhSeconds(periods);
+  // A period that runs over from before the span did not start in it.
+  const starts = periods.filter((p) => p.start > from).length;
+  const longest = periods.reduce((m, p) => Math.max(m, p.end - p.start), 0) / 1000;
+  const card = (value, key) => `<div><b>${gsEsc(value)}</b> <span>${gsEsc(gsT(L, key))}</span></div>`;
+  return `<div class="bh-cards ${cls}">${card(gsHeatDuration(seconds), 'bh_runtime')}${card(gsHeatDuration(periods.length ? seconds / periods.length : 0), 'bh_avg_run')}${card(String(starts), 'h_starts')}${card(gsHeatDuration(longest), 'bh_longest')}</div>`;
+}
 
 /** Band of a day with one tappable segment per period. */
 function gsBhBand(L, periods, from, to) {
@@ -1520,24 +1530,21 @@ const GS_BH_METHODS = {
       <span class="stack">${d.known ? `<span>${gsEsc(hoursLabel(d.seconds))}</span><span class="bar-v" style="height:${((d.seconds / max) * 90).toFixed(1)}px"></span>` : `<span>${d.future ? '' : '–'}</span>`}</span>
       <span>${gsEsc(d.date.toLocaleDateString(L.language, { weekday: 'short' }))}</span><span>${d.date.getDate()}.</span></button>`).join('');
     const known = days.filter((d) => d.known);
-    const total = known.reduce((sum, d) => sum + d.seconds, 0);
     // The running day would pull the average down, so it counts only when it is all there is.
     const full = known.filter((d) => !d.today);
     const basis = full.length ? full : known;
     const average = basis.length ? basis.reduce((sum, d) => sum + d.seconds, 0) / basis.length : 0;
-    const summary = known.length
-      ? `${t('bh_total', gsHeatDuration(total))} · ${t('bh_average', gsHeatDuration(average))}` : gsT(L, 'bh_nodata');
+    const summary = known.length ? t('bh_average', gsHeatDuration(average)) : gsT(L, 'bh_nodata');
+    // Taken over the whole week, so a run across midnight counts once.
+    const weekFrom = monday.getTime();
+    const weekCards = known.length
+      ? gsBhCards(L, 'bh-weekfacts', gsBhPeriods(boiler.data, weekFrom, Math.min(gsBhAddDays(monday, 7).getTime(), now)), weekFrom) : '';
 
     const day = days[sel];
     const heading = `<div class="bh-day">${gsEsc(day.date.toLocaleDateString(L.language, { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' }))}</div>`;
-    const head = `<div class="bh-cols">${columns}</div><div class="bh-sum">${gsEsc(summary)}</div>${error}${heading}`;
+    const head = `<div class="bh-cols">${columns}</div>${weekCards}<div class="bh-sum">${gsEsc(summary)}</div>${error}${heading}`;
     if (!day.known) return shell(`${head}<div class="hint">${gsEsc(gsT(L, 'bh_nodata'))}</div>`);
 
-    // A period that runs over from the previous day did not start on this one.
-    const starts = day.periods.filter((p) => p.start > day.from).length;
-    const longest = day.periods.reduce((m, p) => Math.max(m, p.end - p.start), 0) / 1000;
-    const run = day.periods.length ? day.seconds / day.periods.length : 0;
-    const fact = (value, key) => `<div><b>${gsEsc(value)}</b> <span>${gsEsc(gsT(L, key))}</span></div>`;
     const row = (name, periods) => `<div class="bh-row"><span>${gsEsc(name)}</span>${gsBhBand(L, periods, day.from, day.to)}<span>${gsEsc(gsHeatDuration(gsBhSeconds(periods)))}</span></div>`;
     const axis = `<div class="bh-row"><span></span><div class="bh-axis">${[0, 6, 12, 18, 24].map((h) => `<span>${h}</span>`).join('')}</div><span></span></div>`;
     const zones = ents.zones.map((z) => {
@@ -1548,7 +1555,7 @@ const GS_BH_METHODS = {
       return `<div class="bh-zone">${body}</div>`;
     }).join('');
     return shell(`${head}
-      <div class="bh-facts">${fact(gsHeatDuration(day.seconds), 'bh_runtime')}${fact(gsHeatDuration(run), 'bh_avg_run')}${fact(String(starts), 'h_starts')}${fact(gsHeatDuration(longest), 'bh_longest')}</div>
+      ${gsBhCards(L, 'bh-facts', day.periods, day.from)}
       <div class="bh-boiler">${row(gsT(L, 'bh_boiler'), day.periods)}${axis}</div>
       <div class="bh-tip">${gsEsc(tip || gsT(L, 'bh_tap'))}</div>
       <div class="bh-zones"><h3>${gsEsc(gsT(L, 'bh_zones'))}</h3>${zones}</div>`);

@@ -113,8 +113,9 @@ overview entity `sensor.smartheatzones_overview`, so no zone has to be set up on
   (Auto, Comfort, Eco, Away), a target stepper (0.5 degree steps; this puts the zone in manual mode) and the
   24 hour chart of temperature, target and heating periods.
 - **Timelines:** when each zone and the boiler were heating over the last hours (from the recorded history).
-- **Boiler history:** tap the boiler timeline to see one week at a time: a runtime column per day, the weekly total
-  and daily average, the boiler periods of the selected day and what each zone did. It reaches back as far
+- **Boiler history:** tap the boiler timeline to see one week at a time: a runtime column per day; cards with the runtime,
+  average run, starts and longest run for the week and for the selected day; the daily average; the boiler periods of
+  the selected day and what each zone did. It reaches back as far
   as the recorder keeps history (10 days by default); older days read "no data". Raising `recorder: purge_keep_days`
   in `configuration.yaml` is optional.
 - **Time to target:** `~25 min to target` for a heating zone, shown only when the temperature rises clearly; it is an

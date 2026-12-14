@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-14
+
+| Category | Description |
+|----------|-------------|
+| Added    | The boiler history shows runtime, average run time, starts and longest run for the whole week |
+| Changed  | The weekly total moved from the line under the columns into the new boxes |
+
+### Added
+
+- **Weekly statistics.** Under the seven days four boxes show the selected week: total runtime, average run time, number of starts and the longest run (closes #10).
+
+### Changed
+
+- **Weekly summary line.** It now shows the daily average only, as the total is in the first box.
+
 ## [0.7.1] - 2026-12-14
 
 | Category | Description |

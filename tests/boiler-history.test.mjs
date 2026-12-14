@@ -70,7 +70,7 @@ test('the previous week shows the day details, the weekly total and the daily av
   click(ctx.win, ctx.el, '.bh-prev');
   await tick();
   assert.match(text(ctx.el, '.bh-week'), /Last week/);
-  assert.match(text(ctx.el, '.bh-sum'), /Total: 2 h 0 min · Daily average: 17 min/);
+  assert.match(text(ctx.el, '.bh-sum'), /Daily average: 17 min/);
   click(ctx.win, ctx.el, '.bh-col[data-bhday="1"]');
   assert.match(text(ctx.el, '.bh-facts'), /2 h 0 min ?runtime ?2 h 0 min ?average run ?1 ?starts ?2 h 0 min ?longest/);
   assert.equal(all(ctx.el, '.bh-zone').length, 1);
@@ -155,4 +155,25 @@ test('the average run of the selected day stands right after its runtime', async
   assert.match(text(all(ctx.el, '.bh-facts div')[1]), /45 min ?average run/);
   click(ctx.win, ctx.el, '.bh-col[data-bhday="2"]');
   assert.match(text(all(ctx.el, '.bh-facts div')[1]), /0 min ?average run/);
+});
+
+/** Two runs in the asked week: Tuesday 23:00 to Wednesday 01:00, and Thursday 10:00-10:30. */
+const overMidnight = (path) => {
+  const s = startOf(path);
+  const rows = [[0, 0, false], [1, 23, true], [2, 1, false], [3, 10, true], [3, 10.5, false]];
+  if (path.includes('switch.boiler')) return [rows.map(([d, h, on]) => ({ state: on ? 'on' : 'off', last_changed: at(s, d, h) }))];
+  return [[]];
+};
+
+test('the whole week has its own four cards under the day columns', async () => {
+  const ctx = await openSheet(overMidnight);
+  click(ctx.win, ctx.el, '.bh-prev');
+  await tick();
+  const box = q(ctx.el, '.bh-weekfacts');
+  assert.ok(box, 'weekly cards');
+  assert.equal(box.previousElementSibling.className, 'bh-cols');
+  assert.match(text(ctx.el, '.bh-weekfacts'), /2 h 30 min ?runtime ?1 h 15 min ?average run ?2 ?starts ?2 h 0 min ?longest/);
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="3"]');
+  assert.match(text(ctx.el, '.bh-weekfacts'), /2 h 30 min ?runtime/);
+  assert.match(text(ctx.el, '.bh-sum'), /Daily average: 21 min/);
 });
