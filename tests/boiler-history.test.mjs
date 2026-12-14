@@ -21,7 +21,7 @@ const overview = () => ({
 /** ISO time of `day` days and `hour` hours after the local midnight in `startMs`. */
 const at = (startMs, day, hour) => {
   const d = new Date(startMs);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, hour).toISOString();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, 0, hour * 60).toISOString();
 };
 const startOf = (path) => Date.parse(path.match(/history\/period\/([^?]+)/)[1]);
 
@@ -72,7 +72,7 @@ test('the previous week shows the day details, the weekly total and the daily av
   assert.match(text(ctx.el, '.bh-week'), /Last week/);
   assert.match(text(ctx.el, '.bh-sum'), /Total: 2 h 0 min · Daily average: 17 min/);
   click(ctx.win, ctx.el, '.bh-col[data-bhday="1"]');
-  assert.match(text(ctx.el, '.bh-facts'), /2 h 0 min ?runtime ?1 ?starts ?2 h 0 min ?longest/);
+  assert.match(text(ctx.el, '.bh-facts'), /2 h 0 min ?runtime ?2 h 0 min ?average run ?1 ?starts ?2 h 0 min ?longest/);
   assert.equal(all(ctx.el, '.bh-zone').length, 1);
   assert.ok(q(ctx.el, '.bh-zone .seg'));
   assert.ok(q(ctx.el, '.bh-zone svg path'));
@@ -124,4 +124,35 @@ test('a sheet lost to an unavailable overview does not freeze the card', async (
   assert.equal(q(ctx.el, '.sheet'), null);
   ctx.el.hass = { ...ctx.hass, states: { [OV]: overview() } };
   assert.ok(q(ctx.el, '.boiler'));
+});
+
+/** Climate rows as Home Assistant sends them: attribute changes move last_updated, last_changed stays. */
+const attributeOnly = (path) => {
+  const s = startOf(path);
+  const rows = [[0, 0, false], [1, 4, true], [1, 5, false], [1, 23, true], [1, 23.5, false]];
+  if (path.includes('switch.boiler')) return [rows.map(([d, h, on]) => ({ state: on ? 'on' : 'off', last_changed: at(s, d, h) }))];
+  return [rows.map(([d, h, on]) => ({ state: 'heat', last_changed: at(s, -2, 0), last_updated: at(s, d, h), attributes: { hvac_action: on ? 'heating' : 'idle', current_temperature: on ? 22.5 : 23.5, temperature: 23 } }))];
+};
+
+test('zone periods and temperatures follow last_updated, where attribute changes are recorded', async () => {
+  const ctx = await openSheet(attributeOnly);
+  click(ctx.win, ctx.el, '.bh-prev');
+  await tick();
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="1"]');
+  assert.equal(all(ctx.el, '.bh-zone .seg').length, 2);
+  assert.match(text(ctx.el, '.bh-zone .bh-row'), /1 h 30 min/);
+  const line = q(ctx.el, '.bh-zone svg path').getAttribute('d');
+  assert.equal(line.match(/L/g).length, 5);
+  assert.match(line, /L100\.00 [0-9.]+$/);
+});
+
+test('the average run of the selected day stands right after its runtime', async () => {
+  const ctx = await openSheet(attributeOnly);
+  click(ctx.win, ctx.el, '.bh-prev');
+  await tick();
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="1"]');
+  assert.match(text(all(ctx.el, '.bh-facts div')[0]), /1 h 30 min ?runtime/);
+  assert.match(text(all(ctx.el, '.bh-facts div')[1]), /45 min ?average run/);
+  click(ctx.win, ctx.el, '.bh-col[data-bhday="2"]');
+  assert.match(text(all(ctx.el, '.bh-facts div')[1]), /0 min ?average run/);
 });

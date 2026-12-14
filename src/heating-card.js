@@ -113,7 +113,8 @@ function gsHeatHistoryUrl(entity, start, end, kind) {
  */
 function gsHeatRows(kind, rows) {
   const when = (p) => p.last_changed || p.last_updated;
-  if (kind === 'zone') return rows.map((p) => ({ state: p.attributes && p.attributes.hvac_action === 'heating' ? 'on' : 'off', last_changed: when(p), cur: p.attributes ? p.attributes.current_temperature : null, tgt: p.attributes ? p.attributes.temperature : null }));
+  // A zone's heating and temperature are attributes: their changes move last_updated only, not last_changed.
+  if (kind === 'zone') return rows.map((p) => ({ state: p.attributes && p.attributes.hvac_action === 'heating' ? 'on' : 'off', last_changed: p.last_updated || p.last_changed, cur: p.attributes ? p.attributes.current_temperature : null, tgt: p.attributes ? p.attributes.temperature : null }));
   if (kind === 'boiler') return rows.map((p) => ({ state: p.state, last_changed: when(p) }));
   return rows.map((p) => ({ t: Date.parse(when(p)), v: parseFloat(p.state) })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v));
 }

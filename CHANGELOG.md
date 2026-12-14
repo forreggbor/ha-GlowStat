@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-14
+
+| Category | Description |
+|----------|-------------|
+| Added    | The boiler history shows the average run time of the selected day |
+| Fixed    | The boiler history shows again when each zone asked for heat |
+| Fixed    | Temperature lines follow the recorded readings through the whole day |
+| Fixed    | The heating card's zone timelines and zone charts show the correct times |
+| Fixed    | Very short runs are visible on the history bands |
+
+### Added
+
+- **Average run time.** Next to the day's total runtime a new box shows how long the boiler ran on average each time it was on (closes #9).
+
+### Fixed
+
+- **Empty zone bands.** In the boiler history a day could show no heating for any zone although the boiler had run.
+- **Temperature line.** The line could look almost straight and stop in the middle of the day.
+- **Zone timelines and charts.** The timelines on the card and the chart in the zone sheet had the same timing error.
+- **Short runs.** A run of a few minutes was too thin to notice.
+
 ## [0.7.0] - 2026-12-14
 
 | Category | Description |

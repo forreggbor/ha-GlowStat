@@ -10,14 +10,14 @@ const GS_BH_WEEKS = 14;
 Object.assign(GS_I18N.en, {
   bh_title: 'Boiler history', bh_this: 'This week', bh_last: 'Last week', bh_ago: '{n} weeks ago', bh_week: 'Week {n}',
   bh_prev: 'Previous week', bh_next: 'Next week', bh_back: 'Back to the current week', bh_pick: 'Choose a week',
-  bh_total: 'Total: {d}', bh_average: 'Daily average: {d}', bh_runtime: 'runtime', bh_longest: 'longest',
+  bh_total: 'Total: {d}', bh_average: 'Daily average: {d}', bh_runtime: 'runtime', bh_longest: 'longest', bh_avg_run: 'average run',
   bh_boiler: 'Boiler', bh_zones: 'Who asked for heat?', bh_temp: 'temp.', bh_tap: 'Tap a period', bh_nodata: 'no data',
   bh_error: 'The history could not be loaded',
 });
 Object.assign(GS_I18N.hu, {
   bh_title: 'Kazán előzmények', bh_this: 'Ez a hét', bh_last: 'Múlt hét', bh_ago: '{n} héttel ezelőtt', bh_week: '{n}. hét',
   bh_prev: 'Előző hét', bh_next: 'Következő hét', bh_back: 'Vissza az aktuális hétre', bh_pick: 'Hét kiválasztása',
-  bh_total: 'Összesen: {d}', bh_average: 'Napi átlag: {d}', bh_runtime: 'üzemidő', bh_longest: 'leghosszabb',
+  bh_total: 'Összesen: {d}', bh_average: 'Napi átlag: {d}', bh_runtime: 'üzemidő', bh_longest: 'leghosszabb', bh_avg_run: 'átlag üzemidő',
   bh_boiler: 'Kazán', bh_zones: 'Ki kért hőt?', bh_temp: 'hőm.', bh_tap: 'Koppints egy sávra', bh_nodata: 'nincs adat',
   bh_error: 'Az előzmény nem tölthető be',
 });
@@ -40,7 +40,7 @@ const GS_BH_CSS = `
   .bh-col:disabled { opacity: 0.45; cursor: default; }
   .bh-sum { text-align: right; font-size: 12.5px; color: var(--secondary-text-color); margin-top: -8px; }
   .bh-day { border-top: 1px solid var(--divider-color); padding-top: 12px; font-weight: 700; }
-  .bh-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .bh-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
   .bh-facts div { background: var(--secondary-background-color); border-radius: 12px; padding: 8px 10px; }
   .bh-facts b { display: block; font-size: 16px; }
   .bh-facts span, .bh-axis, .bh-tip { font-size: 11.5px; color: var(--secondary-text-color); }
@@ -48,7 +48,7 @@ const GS_BH_CSS = `
   .bh-row > :first-child { color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bh-row > :last-child { text-align: right; }
   .bh-row .tl { height: 14px; border-radius: 7px; }
-  .bh-row .seg { border: 0; padding: 0; cursor: pointer; }
+  .bh-row .seg { border: 0; padding: 0; min-width: 3px; cursor: pointer; }
   .bh-axis { display: flex; justify-content: space-between; }
   .bh-tip { text-align: center; min-height: 16px; }
   .bh-row svg { width: 100%; height: 32px; overflow: visible; }
@@ -117,14 +117,16 @@ function gsBhBand(L, periods, from, to) {
   }).join('')}</div>`;
 }
 
-/** Temperature line of a zone across the day, with the last value; '' with fewer than two readings. */
+/** Temperature line of a zone across the day, with the last value; '' without a reading. */
 function gsBhTempLine(L, rows, from, to, now) {
   const end = Math.min(to, now);
   const pts = (rows || []).map((r) => ({ t: Date.parse(r.last_changed), v: r.cur === null || r.cur === undefined ? NaN : Number(r.cur) }))
     .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v) && p.t < end);
   const before = pts.filter((p) => p.t <= from).pop();
   const day = (before ? [{ t: from, v: before.v }] : []).concat(pts.filter((p) => p.t > from));
-  if (day.length < 2) return '';
+  if (!day.length) return '';
+  // Nothing new recorded means the value did not change, so the line runs on to the end of the day.
+  day.push({ t: end, v: day[day.length - 1].v });
   const lo = Math.min(...day.map((p) => p.v)) - 0.2;
   const hi = Math.max(...day.map((p) => p.v)) + 0.2;
   const d = day.map((p, i) => `${i ? 'L' : 'M'}${(((p.t - from) / (to - from)) * 100).toFixed(2)} ${(30 - ((p.v - lo) / (hi - lo)) * 28).toFixed(1)}`).join('');
@@ -250,6 +252,7 @@ const GS_BH_METHODS = {
     // A period that runs over from the previous day did not start on this one.
     const starts = day.periods.filter((p) => p.start > day.from).length;
     const longest = day.periods.reduce((m, p) => Math.max(m, p.end - p.start), 0) / 1000;
+    const run = day.periods.length ? day.seconds / day.periods.length : 0;
     const fact = (value, key) => `<div><b>${gsEsc(value)}</b> <span>${gsEsc(gsT(L, key))}</span></div>`;
     const row = (name, periods) => `<div class="bh-row"><span>${gsEsc(name)}</span>${gsBhBand(L, periods, day.from, day.to)}<span>${gsEsc(gsHeatDuration(gsBhSeconds(periods)))}</span></div>`;
     const axis = `<div class="bh-row"><span></span><div class="bh-axis">${[0, 6, 12, 18, 24].map((h) => `<span>${h}</span>`).join('')}</div><span></span></div>`;
@@ -261,7 +264,7 @@ const GS_BH_METHODS = {
       return `<div class="bh-zone">${body}</div>`;
     }).join('');
     return shell(`${head}
-      <div class="bh-facts">${fact(gsHeatDuration(day.seconds), 'bh_runtime')}${fact(String(starts), 'h_starts')}${fact(gsHeatDuration(longest), 'bh_longest')}</div>
+      <div class="bh-facts">${fact(gsHeatDuration(day.seconds), 'bh_runtime')}${fact(gsHeatDuration(run), 'bh_avg_run')}${fact(String(starts), 'h_starts')}${fact(gsHeatDuration(longest), 'bh_longest')}</div>
       <div class="bh-boiler">${row(gsT(L, 'bh_boiler'), day.periods)}${axis}</div>
       <div class="bh-tip">${gsEsc(tip || gsT(L, 'bh_tap'))}</div>
       <div class="bh-zones"><h3>${gsEsc(gsT(L, 'bh_zones'))}</h3>${zones}</div>`);
