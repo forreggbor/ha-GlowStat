@@ -99,6 +99,9 @@ overview entity `sensor.smartheatzones_overview`, so no zone has to be set up on
   (Auto, Comfort, Eco, Away), a target stepper (0.5 degree steps; this puts the zone in manual mode) and the
   24 hour chart of temperature, target and heating periods.
 - **Timelines:** when each zone and the boiler were heating over the last hours (from the recorded history).
+- **Boiler history:** tap the boiler timeline to see one week at a time: a runtime column per day, the weekly total
+  and daily average, the boiler periods of the selected day and what each zone did. Earlier weeks need recorder
+  history: Home Assistant keeps 10 days by default, so raise `recorder: purge_keep_days` (for example to `90`).
 - **Time to target:** `~25 min to target` for a heating zone, shown only when the temperature rises clearly; it is an
   estimate from the last hour of the zone sensor.
 - **Sensor network:** one chip per integration, for example `zha 5/5 ok` or `zha: 2 of 5 silent`.

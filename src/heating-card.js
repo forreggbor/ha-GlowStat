@@ -99,6 +99,25 @@ function gsHeatDuration(seconds) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 }
 
+/** History request path of an entity between two times (ms); zones keep their attributes. */
+function gsHeatHistoryUrl(entity, start, end, kind) {
+  return 'history/period/' + new Date(start).toISOString()
+    + '?filter_entity_id=' + encodeURIComponent(entity)
+    + '&end_time=' + encodeURIComponent(new Date(end).toISOString())
+    + (kind === 'zone' ? '&significant_changes_only=0' : '&minimal_response&no_attributes&significant_changes_only=0');
+}
+
+/**
+ * History rows in the card's own shape: zones as heating on/off with temperature and target,
+ * the boiler as its switch state, a sensor as {t, v}.
+ */
+function gsHeatRows(kind, rows) {
+  const when = (p) => p.last_changed || p.last_updated;
+  if (kind === 'zone') return rows.map((p) => ({ state: p.attributes && p.attributes.hvac_action === 'heating' ? 'on' : 'off', last_changed: when(p), cur: p.attributes ? p.attributes.current_temperature : null, tgt: p.attributes ? p.attributes.temperature : null }));
+  if (kind === 'boiler') return rows.map((p) => ({ state: p.state, last_changed: when(p) }));
+  return rows.map((p) => ({ t: Date.parse(when(p)), v: parseFloat(p.state) })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v));
+}
+
 /**
  * Heating periods inside [from, to] (ms) from a history of {state: 'on'|'off', last_changed}.
  * The first entry may start before `from` (the history request returns the state at its start).
@@ -344,7 +363,10 @@ class GlowStatHeatingCard extends HTMLElement {
     this._sig = '';
     this.shadowRoot.addEventListener('click', (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && this._open) this._closeSheet();
+      if (ev.key === 'Escape' && (this._open || this._bh)) this._closeSheet();
+    });
+    this.shadowRoot.addEventListener('change', (ev) => {
+      if (ev.target.classList.contains('bh-pick')) this._goWeek(Number(ev.target.value));
     });
   }
 
@@ -425,6 +447,8 @@ class GlowStatHeatingCard extends HTMLElement {
     this._expanded = {};
     this._sig = '';
     this._hist = {};
+    this._bh = null;
+    this._weeks = {};
     this._paint();
     this._loadHistory();
     this._subscribe();
@@ -433,11 +457,13 @@ class GlowStatHeatingCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     const sig = this._signature();
-    if (sig !== this._sig) {
+    // The history sheet is not repainted by state changes, so its scroll and week list stay put.
+    if (sig !== this._sig && !(this._bh && this.shadowRoot.querySelector('.sheet'))) {
       this._sig = sig;
       this._paint();
     }
     this._loadHistory();
+    this._loadWeek();
     this._subscribe();
   }
 
@@ -487,16 +513,8 @@ class GlowStatHeatingCard extends HTMLElement {
       this._hist[w.key] = mine;
       const end = Date.now();
       const start = end - w.ms;
-      const url = 'history/period/' + new Date(start).toISOString()
-        + '?filter_entity_id=' + encodeURIComponent(w.entity)
-        + '&end_time=' + encodeURIComponent(new Date(end).toISOString())
-        + (w.kind === 'zone' ? '&significant_changes_only=0' : '&minimal_response&no_attributes&significant_changes_only=0');
-      Promise.resolve().then(() => hass.callApi('GET', url)).then((r) => {
-        const rows = (r && r[0]) || [];
-        const when = (p) => p.last_changed || p.last_updated;
-        if (w.kind === 'zone') mine.data = rows.map((p) => ({ state: p.attributes && p.attributes.hvac_action === 'heating' ? 'on' : 'off', last_changed: when(p), cur: p.attributes ? p.attributes.current_temperature : null, tgt: p.attributes ? p.attributes.temperature : null }));
-        else if (w.kind === 'boiler') mine.data = rows.map((p) => ({ state: p.state, last_changed: when(p) }));
-        else mine.data = rows.map((p) => ({ t: Date.parse(when(p)), v: parseFloat(p.state) })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v));
+      Promise.resolve().then(() => hass.callApi('GET', gsHeatHistoryUrl(w.entity, start, end, w.kind))).then((r) => {
+        mine.data = gsHeatRows(w.kind, (r && r[0]) || []);
         mine.from = start;
         mine.to = end;
       }).catch((e) => {
@@ -692,7 +710,8 @@ class GlowStatHeatingCard extends HTMLElement {
     if (b.running && b.since) lines.push(`<div class="bsince">${gsEsc(gsT(L, 'h_since').replace('{t}', gsHeatClock(L, b.since)))}</div>`);
     const held = [...(b.held_by || []), ...(b.afterheat_zones || []).map((n) => `${n} (${gsT(L, 'h_chip_afterheat')})`)];
     if (held.length) lines.push(`<div class="bheld">${gsEsc(gsT(L, 'h_held_by'))}: ${gsEsc(held.join(', '))}</div>`);
-    const boilerTl = b.entity ? this._timelineHtml('b|' + b.entity, L) : '';
+    const strip = b.entity ? this._timelineHtml('b|' + b.entity, L) : '';
+    const boilerTl = strip ? `<button class="bhit" data-boiler="1" aria-label="${gsEsc(gsT(L, 'bh_title'))}">${strip}</button>` : '';
     lines.push(`<div class="bcount">${gsEsc(`${b.starts_today ?? 0} ${gsT(L, 'h_starts')} · ${gsHeatDuration(b.runtime_today_s)} · ${b.afterheat_joins_today ?? 0} ${gsT(L, 'h_afterheat_joins')}`)}</div>`);
     const cs = new Date(b.counters_since);
     if (!isNaN(cs) && (cs.getHours() || cs.getMinutes() || cs.getSeconds())) {
@@ -707,7 +726,12 @@ class GlowStatHeatingCard extends HTMLElement {
     const cfg = this._config;
     if (!hass || !cfg) return;
     const L = gsLangObj(hass, cfg);
-    const shell = (inner) => gsSetHtml(this.shadowRoot, `<style>${GS_HEAT_CSS}</style><ha-card>${inner}</ha-card>`);
+    const shell = (inner) => {
+      const scroll = this.shadowRoot.querySelector('.sheet')?.scrollTop || 0;
+      gsSetHtml(this.shadowRoot, `<style>${GS_HEAT_CSS}${GS_BH_CSS}</style><ha-card>${inner}</ha-card>`);
+      const sheet = this.shadowRoot.querySelector('.sheet');
+      if (sheet) sheet.scrollTop = scroll;
+    };
     const st = hass.states[cfg.entity];
     if (!st) return shell(`<div class="hint">${gsEsc(cfg.entity)}: ${gsEsc(gsT(L, 'no_data'))}</div>`);
     const a = st.attributes || {};
@@ -719,7 +743,7 @@ class GlowStatHeatingCard extends HTMLElement {
       ? `<div class="hint">${gsEsc(gsT(L, 'h_schema_new').replace('{n}', String(a.schema)))}</div>` : '';
     const layout = cfg.layout === 'list' ? 'list' : 'tiles';
     const open = this._open && a.zones.find((z) => z.entity_id === this._open);
-    shell(`<div class="wrap">${hint}${this._boilerHtml(a.boiler, L)}${this._healthHtml(a.health && a.health.groups, a.zones, L)}${this._actionsHtml(L)}<div class="zones ${layout}">${a.zones.map((z) => this._zoneHtml(z, L, unit)).join('')}</div></div>${open ? this._sheetHtml(open, L, unit) : ''}`);
+    shell(`<div class="wrap">${hint}${this._boilerHtml(a.boiler, L)}${this._healthHtml(a.health && a.health.groups, a.zones, L)}${this._actionsHtml(L)}<div class="zones ${layout}">${a.zones.map((z) => this._zoneHtml(z, L, unit)).join('')}</div></div>${open ? this._sheetHtml(open, L, unit) : ''}${this._boilerSheetHtml(L)}`);
   }
 
   _openSheet(entity) {
@@ -732,6 +756,7 @@ class GlowStatHeatingCard extends HTMLElement {
 
   _closeSheet() {
     this._open = null;
+    this._bh = null;
     this._sig = '';
     this._paint();
   }
@@ -739,6 +764,7 @@ class GlowStatHeatingCard extends HTMLElement {
   _onClick(ev) {
     const path = ev.composedPath();
     const find = (key) => path.find((n) => n.dataset && n.dataset[key] !== undefined);
+    if (this._onBoilerClick(find)) return;
     const action = find('preset');
     if (action) { this._setAll(action.dataset.preset); return; }
     const sheetBtn = find('zpreset');
@@ -817,6 +843,7 @@ class GlowStatHeatingCardEditor extends HTMLElement {
   }
 }
 
+Object.assign(GlowStatHeatingCard.prototype, GS_BH_METHODS);
 customElements.define('glowstat-heating-card', GlowStatHeatingCard);
 customElements.define('glowstat-heating-card-editor', GlowStatHeatingCardEditor);
 gsRegisterCard({

@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-14
+
+| Category | Description |
+|----------|-------------|
+| Added    | Tapping the boiler timeline opens a weekly boiler history drawn by the heating card |
+| Added    | The boiler history can be stepped back to earlier weeks, always showing which week it is |
+| Added    | Every week shows its total and daily average runtime, and each day its details per zone |
+
+### Added
+
+- **Boiler history.** Tap the boiler timeline to see the week as one runtime column per day. The selected day shows the runtime, the number of starts, the longest run, when the boiler was on, and what every zone did with its temperature (closes #7).
+- **Earlier weeks.** Step back with the arrows or pick a week from the list; the week number and its dates are always shown. Days without recorded history read "no data". Home Assistant keeps 10 days by default, so raise the recorder's `purge_keep_days` to see more.
+- **Weekly total and average.** Under the columns you find the week's total runtime and the daily average; the running day is left out of the average when there are finished days.
+
 ## [0.6.2] - 2026-12-07
 
 | Category | Description |
