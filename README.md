@@ -14,6 +14,20 @@ needed.
 |------------------------------|--------------------------|
 | ![Thermometer card on a cold day, Hungarian](docs/images/thermometer-cold-hu.png) | ![Climate card controlling an air conditioner](docs/images/climate-ac.png) |
 
+## Compatibility
+
+| Card | Works with | What it needs |
+|------|------------|---------------|
+| `glowstat-thermometer-card` | Any temperature sensor, from any integration | Optional humidity and battery sensors |
+| `glowstat-climate-card` | Any `climate` entity, from any integration | Nothing else; SmartHeatZones zones also show their fail-safe state |
+| `glowstat-heating-card` | [SmartHeatZones](https://github.com/forreggbor/SmartHeatZones) only, 1.14.0 or newer | The overview entity `sensor.smartheatzones_overview` |
+
+The history graphs, timelines, time to target and boiler history read Home Assistant's recorder, which is on by
+default. Entities excluded from the recorder show no history, and history older than the recorder keeps (10 days by
+default) is not there. The thermometer graph over 48 hours uses long-term statistics instead, which need a sensor
+that has a `state_class`. The boiler history also needs a boiler switch set up in SmartHeatZones and `show_timeline`
+left on.
+
 ## Cards
 
 ### `custom:glowstat-thermometer-card`
@@ -100,11 +114,13 @@ overview entity `sensor.smartheatzones_overview`, so no zone has to be set up on
   24 hour chart of temperature, target and heating periods.
 - **Timelines:** when each zone and the boiler were heating over the last hours (from the recorded history).
 - **Boiler history:** tap the boiler timeline to see one week at a time: a runtime column per day, the weekly total
-  and daily average, the boiler periods of the selected day and what each zone did. Earlier weeks need recorder
-  history: Home Assistant keeps 10 days by default, so raise `recorder: purge_keep_days` (for example to `90`).
+  and daily average, the boiler periods of the selected day and what each zone did. It reaches back as far
+  as the recorder keeps history (10 days by default); older days read "no data". Raising `recorder: purge_keep_days`
+  in `configuration.yaml` is optional.
 - **Time to target:** `~25 min to target` for a heating zone, shown only when the temperature rises clearly; it is an
   estimate from the last hour of the zone sensor.
-- **Sensor network:** one chip per integration, for example `zha 5/5 ok` or `zha: 2 of 5 silent`.
+- **Sensor network:** badges under the boiler: how many sensors are alive ("Sensors: 5 / 6 alive", amber when some
+  are silent), and, only when there is something to report, the zones on a backup sensor and the relay faults.
 - **Quick actions:** "All away", "All eco" and "All automatic" set the preset of every zone.
 - **Live flash:** a zone row flashes for a few seconds when SmartHeatZones reports a fail-safe change. This needs a
   Home Assistant **admin** user (events can only be subscribed by admins); other users simply see no flash.
